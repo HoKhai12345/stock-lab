@@ -1,0 +1,17 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "api",
+      "runtimeExecutable": "dotnet",
+      "runtimeArgs": ["run", "--project", "C:/Project/StockAI/backend/StockAI.Api", "--launch-profile", "http"],
+      "port": 5193
+    },
+    {
+      "name": "web",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["--prefix", "C:/Project/StockAI/frontend", "start"],
+      "port": 4200
+    }
+  ]
+}
