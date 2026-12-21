@@ -1,0 +1,80 @@
+name: Deploy VPS
+
+on:
+  workflow_dispatch:        # bấm "Run workflow" trong tab Actions
+  push:
+    branches: [master]      # push stock-lab lên master cũng tự deploy
+
+concurrency:
+  group: deploy-vps
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      VPS_HOST: ${{ secrets.VPS_HOST }}
+      VPS_USER: ${{ secrets.VPS_USER }}
+      REMOTE_DIR: /opt/stockai
+    steps:
+      - name: Lấy cấu hình deploy (stock-lab)
+        uses: actions/checkout@v4
+
+      - name: Lấy code backend
+        uses: actions/checkout@v4
+        with:
+          repository: khaihieu231/stock-AI
+          path: backend/StockAI.Api
+
+      - name: Lấy code frontend
+        uses: actions/checkout@v4
+        with:
+          repository: khaihieu231/stock-AI-FE
+          path: frontend
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Build backend
+        run: |
+          dotnet publish backend/StockAI.Api/StockAI.Api.csproj -c Release -o deploy/build/api/app --nologo
+          rm -f deploy/build/api/app/appsettings.Development.json deploy/build/api/app/*.pdb
+          cp deploy/api/Dockerfile deploy/build/api/
+
+      - name: Build frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npx ng build --configuration production,vps
+
+      - name: Đóng gói
+        run: |
+          mkdir -p deploy/build/web
+          cp -r frontend/dist/frontend/browser/. deploy/build/web/
+          cp deploy/docker-compose.yml deploy/nginx.conf deploy/server-setup.sh deploy/build/
+          tar -czf stockai.tgz -C deploy/build .
+          ls -lh stockai.tgz
+
+      - name: Cấu hình SSH
+        env:
+          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts
+
+      - name: Gửi gói và cài trên VPS
+        run: |
+          scp -i ~/.ssh/id_ed25519 stockai.tgz "$VPS_USER@$VPS_HOST:/tmp/stockai.tgz"
+          ssh -i ~/.ssh/id_ed25519 "$VPS_USER@$VPS_HOST" \
+            "mkdir -p $REMOTE_DIR && cd $REMOTE_DIR && rm -rf api && mkdir -p web && find web -mindepth 1 -delete \
+             && tar -xzf /tmp/stockai.tgz -C $REMOTE_DIR && rm -f /tmp/stockai.tgz && bash server-setup.sh"
