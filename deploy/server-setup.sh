@@ -41,13 +41,13 @@ $SUDO docker image prune -f >/dev/null || true
 echo ">> Chờ API sẵn sàng..."
 PORT=$(grep -E '^HTTP_PORT=' .env | cut -d= -f2); PORT=${PORT:-80}
 for i in $(seq 1 40); do
-  if curl -fsS "http://localhost:${PORT}/api/health" >/dev/null 2>&1; then
-    echo ">> OK: http://localhost:${PORT}/api/health"
+  if curl -fsS "http://localhost:${PORT}/api/health" >/dev/null 2>&1 && curl -fsS "http://localhost:${PORT}/api/auth/health" >/dev/null 2>&1; then
+    echo ">> OK: http://localhost:${PORT}/api/health + /api/auth/health"
     $SUDO docker compose ps
     exit 0
   fi
   sleep 3
 done
-echo "!! API chưa lên sau 2 phút. Log:" >&2
-$SUDO docker compose logs --tail 60 api >&2
+echo "!! API/auth chưa lên sau 2 phút. Log:" >&2
+$SUDO docker compose logs --tail 60 api auth >&2
 exit 1

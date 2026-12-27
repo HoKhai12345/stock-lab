@@ -1,9 +1,11 @@
 ﻿# Giữ một thành phần StockAI luôn chạy (gọi bởi start-stockai.ps1, chạy ẩn).
 #   -Part api : đảm bảo Docker Desktop + Postgres (stockai-postgres) sẵn sàng, rồi chạy backend (http://localhost:5193)
-#   -Part web : chạy frontend Angular (http://localhost:4200)
+#   -Part auth    : microservice xác thực StockAI.Auth (http://localhost:5100)
+#   -Part web     : frontend shell Angular (http://localhost:4200)
+#   -Part authweb : microfrontend auth (http://localhost:4201, shell nạp qua Native Federation)
 # Thoát vì bất kỳ lý do gì → tự chạy lại; lỗi liên tiếp thì chờ lâu dần (10s → tối đa 5 phút).
 # Log: <thư mục dự án>\logs\api.log, web.log (quá 20 MB tự cắt còn phần cuối).
-param([ValidateSet('api', 'web')][string]$Part = 'api')
+param([ValidateSet('api', 'auth', 'web', 'authweb')][string]$Part = 'api')
 
 $ErrorActionPreference = 'Continue'
 $root = Split-Path -Parent $PSScriptRoot
@@ -52,19 +54,24 @@ function Wait-Database {
 $fails = 0
 while ($true) {
     Limit-Log
-    if ($Part -eq 'api') {
+    if ($Part -in 'api', 'auth') {
         if (-not (Wait-Database)) { Write-Log 'Postgres chưa sẵn sàng sau 5 phút, vẫn thử chạy' }
-        Write-Log 'start backend'
+        $dir = if ($Part -eq 'api') { 'backend\StockAI.Api' } else { 'backend\StockAI.Auth' }
+        Write-Log "start $Part"
         $started = Get-Date
-        Push-Location (Join-Path $root 'backend\StockAI.Api')
+        Push-Location (Join-Path $root $dir)
         & cmd.exe /c "dotnet run --launch-profile http >> `"$log`" 2>&1"
         $code = $LASTEXITCODE
         Pop-Location
     } else {
-        Write-Log 'start frontend'
+        $dir = if ($Part -eq 'web') { 'frontend' } else { 'frontend-auth' }
+        $port = if ($Part -eq 'web') { 4200 } else { 4201 }
+        Write-Log "start $Part"
         $started = Get-Date
-        Push-Location (Join-Path $root 'frontend')
-        & cmd.exe /c "npx ng serve --port 4200 >> `"$log`" 2>&1"
+        Push-Location (Join-Path $root $dir)
+        # authweb: build watch + server tĩnh (ng serve của Native Federation không phục vụ module expose)
+        $cmd = if ($Part -eq 'web') { "npx ng serve --port $port" } else { "node scripts\dev.js $port" }
+        & cmd.exe /c "$cmd >> `"$log`" 2>&1"
         $code = $LASTEXITCODE
         Pop-Location
     }

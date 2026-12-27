@@ -2,7 +2,8 @@
 #
 #   Deploy tất cả:           .\deploy.ps1
 #   Chỉ giao diện (Angular): .\deploy.ps1 -Only web     (nhanh nhất, không khởi động lại backend)
-#   Chỉ backend (C#):        .\deploy.ps1 -Only api
+#   Chỉ backend (C#):        .\deploy.ps1 -Only api      (API chính + service auth)
+#   Chỉ service auth:        .\deploy.ps1 -Only auth
 #   Cài SSH key (1 lần):     .\deploy.ps1 -SetupKey      (từ đó không phải gõ mật khẩu VPS nữa)
 #
 # Chạy từ PowerShell bất kỳ:  powershell -ExecutionPolicy Bypass -File C:\Project\StockAI\deploy\deploy.ps1 [-Only web]
@@ -11,7 +12,7 @@ param(
   [string]$User = "root",
   [int]$Port = 22,
   [string]$RemoteDir = "/opt/stockai",
-  [ValidateSet("all", "web", "api")][string]$Only = "all",
+  [ValidateSet("all", "web", "api", "auth")][string]$Only = "all",
   [switch]$SetupKey,
   [switch]$BuildOnly                 # chỉ build + đóng gói, không gửi lên VPS
 )
@@ -46,6 +47,7 @@ if ($SetupKey) {
 }
 
 $doApi = $Only -in "all", "api"
+$doAuth = $Only -in "all", "api", "auth"
 $doWeb = $Only -in "all", "web"
 
 if (Test-Path $out) { Remove-Item -Recurse -Force $out }
@@ -67,15 +69,30 @@ if ($doApi) {
   Copy-Item "$deploy\api\Dockerfile" "$out\api"
 }
 
-if ($doWeb) {
-  New-Item -ItemType Directory -Force "$out\web" | Out-Null
-  Invoke-Step "Build frontend (Angular, cấu hình vps)" {
-    Push-Location "$root\frontend"
-    try { npx ng build --configuration production,vps } finally { Pop-Location }
+if ($doAuth) {
+  New-Item -ItemType Directory -Force "$out\auth\app" | Out-Null
+  Invoke-Step "Build microservice auth (.NET publish)" {
+    dotnet publish "$root\backend\StockAI.Auth\StockAI.Auth.csproj" -c Release -o "$out\auth\app" --nologo -v q
   }
-  $browser = Get-ChildItem "$root\frontend\dist" -Recurse -Directory -Filter browser | Select-Object -First 1
-  if (-not $browser) { throw "Không thấy thư mục dist/*/browser" }
-  Copy-Item -Recurse "$($browser.FullName)\*" "$out\web"
+  Remove-Item -Force -Recurse -ErrorAction SilentlyContinue "$out\auth\app\appsettings.Development.json", "$out\auth\app\*.pdb", "$out\auth\app\keys"
+  Copy-Item "$deploy\auth\Dockerfile" "$out\auth"
+}
+
+if ($doWeb) {
+  New-Item -ItemType Directory -Force "$out\web\auth" | Out-Null
+  Invoke-Step "Build frontend shell (Angular + Native Federation, cấu hình vps)" {
+    Push-Location "$root\frontend"
+    try { npx ng build --configuration vps } finally { Pop-Location }
+  }
+  Copy-Item -Recurse "$root\frontend\dist\frontend\browser\*" "$out\web"
+  Invoke-Step "Build microfrontend auth (cấu hình vps)" {
+    Push-Location "$root\frontend-auth"
+    try {
+      if (-not (Test-Path node_modules)) { npm ci --no-audit --no-fund }
+      npx ng build --configuration vps
+    } finally { Pop-Location }
+  }
+  Copy-Item -Recurse "$root\frontend-auth\dist\frontend-auth\browser\*" "$out\web\auth"
 }
 
 Copy-Item "$deploy\docker-compose.yml", "$deploy\nginx.conf", "$deploy\server-setup.sh" $out
@@ -103,6 +120,7 @@ Invoke-Step "Gửi lên $target" {
 # web: xoá nội dung chứ không xoá thư mục, vì Nginx đang gắn (mount) thẳng thư mục này.
 $clean = "true"
 if ($doApi) { $clean += " && rm -rf api" }
+if ($doAuth) { $clean += " && rm -rf auth" }
 if ($doWeb) { $clean += " && mkdir -p web && find web -mindepth 1 -delete" }
 $remote = "mkdir -p $RemoteDir && cd $RemoteDir && $clean && tar -xzf /tmp/stockai.tgz -C $RemoteDir && rm -f /tmp/stockai.tgz && bash server-setup.sh"
 

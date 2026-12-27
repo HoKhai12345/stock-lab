@@ -1,3 +1,7 @@
+# Deploy StockAI lên VPS (giống deploy/deploy.ps1): build trên GitHub, gửi gói lên VPS, chạy server-setup.sh.
+# Secrets cần có (Settings → Secrets and variables → Actions): VPS_HOST, VPS_USER, VPS_PASSWORD
+# Toàn bộ code nằm trong repo này: backend/StockAI.Api, backend/StockAI.Auth, frontend (shell), frontend-auth.
+# Commit có "[skip ci]" trong message thì không tự deploy.
 name: Deploy VPS
 
 on:
@@ -18,20 +22,7 @@ jobs:
       VPS_USER: ${{ secrets.VPS_USER }}
       REMOTE_DIR: /opt/stockai
     steps:
-      - name: Lấy cấu hình deploy (stock-lab)
-        uses: actions/checkout@v4
-
-      - name: Lấy code backend
-        uses: actions/checkout@v4
-        with:
-          repository: khaihieu231/stock-AI
-          path: backend/StockAI.Api
-
-      - name: Lấy code frontend
-        uses: actions/checkout@v4
-        with:
-          repository: khaihieu231/stock-AI-FE
-          path: frontend
+      - uses: actions/checkout@v4
 
       - uses: actions/setup-dotnet@v4
         with:
@@ -41,40 +32,47 @@ jobs:
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: frontend/package-lock.json
+          cache-dependency-path: |
+            frontend/package-lock.json
+            frontend-auth/package-lock.json
 
-      - name: Build backend
+      - name: Build API chính
         run: |
           dotnet publish backend/StockAI.Api/StockAI.Api.csproj -c Release -o deploy/build/api/app --nologo
           rm -f deploy/build/api/app/appsettings.Development.json deploy/build/api/app/*.pdb
           cp deploy/api/Dockerfile deploy/build/api/
 
-      - name: Build frontend
-        working-directory: frontend
+      - name: Build microservice auth
         run: |
-          npm ci
-          npx ng build --configuration production,vps
+          dotnet publish backend/StockAI.Auth/StockAI.Auth.csproj -c Release -o deploy/build/auth/app --nologo
+          rm -rf deploy/build/auth/app/appsettings.Development.json deploy/build/auth/app/*.pdb deploy/build/auth/app/keys
+          cp deploy/auth/Dockerfile deploy/build/auth/
+
+      - name: Build frontend shell + microfrontend auth
+        run: |
+          (cd frontend && npm ci --no-audit --no-fund && npx ng build --configuration vps)
+          (cd frontend-auth && npm ci --no-audit --no-fund && npx ng build --configuration vps)
+          mkdir -p deploy/build/web/auth
+          cp -r frontend/dist/frontend/browser/. deploy/build/web/
+          cp -r frontend-auth/dist/frontend-auth/browser/. deploy/build/web/auth/
 
       - name: Đóng gói
         run: |
-          mkdir -p deploy/build/web
-          cp -r frontend/dist/frontend/browser/. deploy/build/web/
           cp deploy/docker-compose.yml deploy/nginx.conf deploy/server-setup.sh deploy/build/
           tar -czf stockai.tgz -C deploy/build .
           ls -lh stockai.tgz
 
       - name: Cấu hình SSH
-        env:
-          SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
         run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq sshpass
           mkdir -p ~/.ssh
-          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
-          chmod 600 ~/.ssh/id_ed25519
           ssh-keyscan -H "$VPS_HOST" >> ~/.ssh/known_hosts
 
       - name: Gửi gói và cài trên VPS
+        env:
+          SSHPASS: ${{ secrets.VPS_PASSWORD }}
         run: |
-          scp -i ~/.ssh/id_ed25519 stockai.tgz "$VPS_USER@$VPS_HOST:/tmp/stockai.tgz"
-          ssh -i ~/.ssh/id_ed25519 "$VPS_USER@$VPS_HOST" \
-            "mkdir -p $REMOTE_DIR && cd $REMOTE_DIR && rm -rf api && mkdir -p web && find web -mindepth 1 -delete \
+          sshpass -e scp -o PubkeyAuthentication=no stockai.tgz "$VPS_USER@$VPS_HOST:/tmp/stockai.tgz"
+          sshpass -e ssh -o PubkeyAuthentication=no "$VPS_USER@$VPS_HOST" \
+            "mkdir -p $REMOTE_DIR && cd $REMOTE_DIR && rm -rf api auth && mkdir -p web && find web -mindepth 1 -delete \
              && tar -xzf /tmp/stockai.tgz -C $REMOTE_DIR && rm -f /tmp/stockai.tgz && bash server-setup.sh"
