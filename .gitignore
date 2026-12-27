@@ -14,3 +14,9 @@ deploy/build/
 deploy/stockai.tgz
 deploy/stockai.dump
 scripts/.server-db
+
+# .git cu c?a 2 repo con (stock-AI, stock-AI-FE) tru?c khi g?p vào stock-lab
+.subrepo-git-backup/
+frontend-auth/dist/
+frontend-auth/.angular/
+backend/StockAI.Auth/keys/

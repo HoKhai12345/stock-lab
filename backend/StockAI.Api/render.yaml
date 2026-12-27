@@ -1,0 +1,19 @@
+# Render Blueprint: New → Blueprint → chọn repo này. Các biến có sync:false sẽ được hỏi khi tạo.
+services:
+  - type: web
+    name: stockai-api
+    runtime: docker
+    plan: free
+    region: singapore          # gần Việt Nam nhất, để gọi API giá VPS/DNSE
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: DATABASE_URL        # chuỗi Session pooler của Supabase (postgresql://...:5432/postgres)
+        sync: false
+      - key: Jwt__Key            # Render tự sinh chuỗi ngẫu nhiên
+        generateValue: true
+      - key: Cors__Origins__0    # https://khaihieu231.github.io
+        sync: false
+      - key: Ai__Keys__gemini    # API key Gemini (bạn tự điền)
+        sync: false
