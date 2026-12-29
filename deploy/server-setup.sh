@@ -36,6 +36,8 @@ fi
 
 echo ">> Khởi động container..."
 $SUDO docker compose up -d --build --remove-orphans
+# Nginx chỉ đọc nginx.conf và phân giải IP của api/auth lúc khởi động: phải khởi động lại sau mỗi lần deploy
+$SUDO docker compose restart web
 $SUDO docker image prune -f >/dev/null || true
 
 echo ">> Chờ API sẵn sàng..."
