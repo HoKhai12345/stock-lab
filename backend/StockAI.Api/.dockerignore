@@ -6,3 +6,6 @@ Properties/launchSettings.json
 render.yaml
 .gitignore
 .git/
+
+.github/
+keys/

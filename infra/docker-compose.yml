@@ -1,0 +1,67 @@
+# Ghép 4 image thành hệ thống. Giữ name: stockai để dùng lại volume dữ liệu đang có trên VPS.
+name: stockai
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: stockai
+      POSTGRES_USER: stockai
+      POSTGRES_PASSWORD: ${DB_PASSWORD}
+    ports:
+      - "127.0.0.1:5433:5432"   # KHÔNG bỏ 127.0.0.1: sẽ mở database ra Internet
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U stockai -d stockai"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    restart: unless-stopped
+
+  api:
+    image: ${REGISTRY:-ghcr.io/hokhai12345}/stockai-api:latest
+    environment:
+      DATABASE_URL: postgres://stockai:${DB_PASSWORD}@db:5432/stockai?sslmode=disable
+      Auth__Authority: http://auth:8080/api/auth
+      Ai__Keys__gemini: ${GEMINI_KEY:-}
+      Ai__Keys__chatgpt: ${CHATGPT_KEY:-}
+      Workers__Enabled: "true"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  auth:
+    image: ${REGISTRY:-ghcr.io/hokhai12345}/stockai-auth:latest
+    environment:
+      DATABASE_URL: postgres://stockai:${DB_PASSWORD}@db:5432/stockai?sslmode=disable
+      Services__ApiUrl: http://api:8080
+      Auth__KeyPath: /keys/signing.pem
+      Auth__RootPassword: ${ROOT_PASSWORD:-}
+    volumes:
+      - authkeys:/keys
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+  shell:
+    image: ${REGISTRY:-ghcr.io/hokhai12345}/stockai-shell:latest
+    restart: unless-stopped
+
+  mfe-auth:
+    image: ${REGISTRY:-ghcr.io/hokhai12345}/stockai-mfe-auth:latest
+    restart: unless-stopped
+
+  web:
+    image: nginx:1.27-alpine
+    ports:
+      - "${HTTP_PORT:-80}:80"
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  authkeys:

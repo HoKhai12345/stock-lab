@@ -1,4 +1,6 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Storage;
 using StockAI.Api.Services;
 
 namespace StockAI.Api.Data;
@@ -46,21 +48,6 @@ public static class Seed
     ];
 
     /// <summary>Tạo schema và thêm các mã còn thiếu. Lịch sử giá giả chỉ sinh khi chạy mô phỏng.</summary>
-    /// <summary>Giữ giống hệt AuthSchema.UsersUpgradeSql bên StockAI.Auth.</summary>
-    private const string UsersUpgradeSql = """
-        SELECT pg_advisory_xact_lock(727001);
-        CREATE SCHEMA IF NOT EXISTS auth;
-        DO $$ BEGIN
-          IF to_regclass('public."Users"') IS NOT NULL AND to_regclass('auth."Users"') IS NULL THEN
-            ALTER TABLE public."Users" SET SCHEMA auth;
-          END IF;
-        END $$;
-        ALTER TABLE auth."Users" ADD COLUMN IF NOT EXISTS "Role" text NOT NULL DEFAULT 'User';
-        ALTER TABLE auth."Users" ADD COLUMN IF NOT EXISTS "IsLocked" boolean NOT NULL DEFAULT false;
-        ALTER TABLE auth."Users" ADD COLUMN IF NOT EXISTS "TokenVersion" integer NOT NULL DEFAULT 0;
-        ALTER TABLE auth."Users" ADD COLUMN IF NOT EXISTS "LastLoginAt" timestamp with time zone NULL;
-        """;
-
     public static async Task RunAsync(AppDbContext db, bool simulated, bool sharedDb = false)
     {
         if (sharedDb)
@@ -74,14 +61,16 @@ public static class Seed
             return;
         }
 
-        await db.Database.EnsureCreatedAsync();
-
-        // Bảng Users thuộc service auth: chuyển sang schema auth + cột phân quyền (StockAI.Auth chạy cùng câu lệnh)
-        await using (var tx = await db.Database.BeginTransactionAsync())
+        // Schema "auth" do StockAI.Auth sở hữu; bảng ở đây khoá ngoại tới auth."Users" nên phải đợi nó có trước
+        for (var i = 0; !await ExistsAsync(db, """auth."Users" """); i++)
         {
-            await db.Database.ExecuteSqlRawAsync(UsersUpgradeSql);
-            await tx.CommitAsync();
+            if (i >= 60) throw new InvalidOperationException("Chờ service auth tạo bảng Users quá 5 phút.");
+            await Task.Delay(5000);
         }
+
+        // Không dùng EnsureCreated: nó bỏ qua khi DB đã có bất kỳ bảng nào (vd bảng của auth)
+        if (!await ExistsAsync(db, """public."Stocks" """))
+            await db.GetService<IRelationalDatabaseCreator>().CreateTablesAsync();
 
         // Nâng cấp schema cho DB tạo từ phiên bản trước (EnsureCreated không tự thêm cột mới)
         await db.Database.ExecuteSqlRawAsync("""
@@ -264,6 +253,15 @@ public static class Seed
         }
 
         await db.SaveChangesAsync();
+    }
+
+    private static async Task<bool> ExistsAsync(AppDbContext db, string table)
+    {
+        try
+        {
+            return await db.Database.SqlQuery<bool>($"""SELECT (to_regclass({table}) IS NOT NULL) AS "Value" """).SingleAsync();
+        }
+        catch (Exception ex) when (ex is Npgsql.NpgsqlException || ex.InnerException is Npgsql.NpgsqlException) { return false; } // Postgres chưa sẵn sàng
     }
 
     private static List<PriceCandle> FakeHistory(string symbol, decimal price, DateOnly today, Random rnd)

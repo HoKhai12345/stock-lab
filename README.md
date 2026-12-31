@@ -122,28 +122,66 @@ Cách AI chơi: theo lịch của từng danh mục, AI trả về danh mục m�
 
 ## Chạy dự án
 
-**Cách nhanh (chạy ẩn, tự khởi động lại khi lỗi, tự bật Docker/Postgres):**
-```powershell
-powershell -ExecutionPolicy Bypass -File C:ProjectStockAIscriptsstart-stockai.ps1   # bật
-powershell -ExecutionPolicy Bypass -File C:ProjectStockAIscriptsstop-stockai.ps1    # tắt
+4 project, mỗi project chạy ở một terminal **Git Bash**, đứng tại thư mục gốc `stock-lab`.
+
+| Project | Thư mục | Cổng |
+|---|---|---|
+| BE auth | `backend/StockAI.Auth` | 5100 |
+| BE api | `backend/StockAI.Api` | 5193 |
+| FE auth (microfrontend) | `frontend-auth` | 4201 |
+| FE shell | `frontend` | 4200 |
+
+Cần có: .NET SDK, Node 22, Docker (nếu dùng DB local).
+
+### 1. Database (chọn một)
+
+**DB server (qua SSH tunnel).** Mở tunnel `5434 → 127.0.0.1:5433` trên VPS và giữ nguyên. Với Termius: Port Forwarding → Local, port `5434`, destination `127.0.0.1:5433`.
+
+Lần đầu trên mỗi máy, chạy `scripts/use-server-db.ps1` để lưu chuỗi kết nối vào user-secrets (không nằm trong git). Khi đó backend local không chạy worker nền và không sửa schema của server.
+
+**DB local.** Chạy `docker compose up -d` (Postgres cổng 5433). Đây là mặc định trong `appsettings.json`. Nếu máy đã lưu DB server trong user-secrets thì tắt bằng `scripts/use-server-db.ps1 -Off`.
+DB mới tinh cần đặt `Auth__RootPassword=<mật khẩu>` khi chạy BE auth lần đầu để tạo tài khoản gốc `khaihq`.
+
+### 2. Backend
+
+```bash
+cd backend/StockAI.Auth
+DOTNET_ROLL_FORWARD=Major dotnet run --launch-profile http
 ```
-Log nằm ở `logs/api.log` và `logs/web.log`. Để tự chạy khi đăng nhập Windows, xem mục 9 trong `HUONG-DAN-KIEM-TRA.md`.
 
-**Cách thủ công:**
-
-```powershell
-# 1. Database
-docker compose up -d
-
-# 2. Backend  (http://localhost:5193) — tự tạo schema + seed 20 mã, 180 phiên lịch sử
+```bash
 cd backend/StockAI.Api
-dotnet run --launch-profile http
+DOTNET_ROLL_FORWARD=Major dotnet run --launch-profile http
+```
 
-# 3. Frontend (http://localhost:4200)
+`DOTNET_ROLL_FORWARD=Major` chỉ cần khi máy không có runtime .NET 9. Trong PowerShell: `$env:DOTNET_ROLL_FORWARD = "Major"` rồi `dotnet run --launch-profile http`.
+
+Kiểm tra: http://localhost:5100/api/auth/health và http://localhost:5193/api/health
+
+### 3. Frontend
+
+```bash
+cd frontend-auth
+npm install
+node scripts/dev.js      # không dùng npm start: ng serve không phục vụ module expose
+```
+
+```bash
 cd frontend
 npm install
 npm start
 ```
+
+Mở http://localhost:4200
+
+### Chạy ẩn cả 4 (Windows)
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\start-stockai.ps1   # bật
+powershell -ExecutionPolicy Bypass -File scripts\stop-stockai.ps1    # tắt
+```
+
+Log nằm ở thư mục `logs/`. Script sẽ tắt tiến trình đang giữ các cổng 5193, 5100, 4200, 4201.
 
 ## Cấu hình (`backend/StockAI.Api/appsettings.json`)
 | Khoá | Ý nghĩa |

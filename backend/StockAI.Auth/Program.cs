@@ -13,18 +13,10 @@ var config = builder.Configuration;
 if (Environment.GetEnvironmentVariable("PORT") is { Length: > 0 } port)
     builder.WebHost.UseUrls($"http://0.0.0.0:{port}");
 
-// Chuỗi kết nối: DATABASE_URL (Docker) > ConnectionStrings:Default (user-secrets dùng chung với API)
-// > dev: lấy từ backend/StockAI.Api/appsettings.json để 2 service luôn trỏ cùng một DB.
+// Chuỗi kết nối: DATABASE_URL (Docker) > ConnectionStrings:Default (user-secrets, rồi appsettings.json của chính service này)
 var conn = Environment.GetEnvironmentVariable("DATABASE_URL") is { Length: > 0 } url ? url : config.GetConnectionString("Default");
 // Workers:Enabled=false (như API chính) = máy local dùng chung DB với VPS → không tự đổi schema của server
 var sharedDb = config["Workers:Enabled"] is { } w && !bool.Parse(w);
-if (string.IsNullOrEmpty(conn) && builder.Environment.IsDevelopment())
-{
-    var sibling = Path.GetFullPath(Path.Combine(builder.Environment.ContentRootPath, "..", "StockAI.Api", "appsettings.json"));
-    var siblingCfg = new ConfigurationBuilder().AddJsonFile(sibling, optional: true).Build();
-    conn = siblingCfg.GetConnectionString("Default");
-    if (config["Workers:Enabled"] is null) sharedDb = !siblingCfg.GetValue("Workers:Enabled", true);
-}
 if (string.IsNullOrEmpty(conn)) throw new InvalidOperationException("Thiếu chuỗi kết nối DB (DATABASE_URL hoặc ConnectionStrings:Default).");
 builder.Services.AddDbContext<AuthDbContext>(o => o.UseNpgsql(DbUrl.ToNpgsql(conn)));
 

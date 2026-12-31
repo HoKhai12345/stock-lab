@@ -1,0 +1,47 @@
+# Pull request: chỉ build để kiểm tra. Merge/push vào main: build image, đẩy lên GHCR, cập nhật riêng service "shell".
+# Secrets của repo: VPS_HOST, VPS_USER, VPS_PASSWORD
+name: CI-CD
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tên image
+        run: echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/stockai-shell" >> "$GITHUB_ENV"
+
+      - name: Build image
+        run: docker build -t "$IMAGE:latest" -t "$IMAGE:$GITHUB_SHA" .
+
+      - name: Đẩy lên GHCR
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: |
+          echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push --all-tags "$IMAGE"
+
+      - name: Cập nhật trên VPS
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          SSHPASS: ${{ secrets.VPS_PASSWORD }}
+          TARGET: ${{ secrets.VPS_USER }}@${{ secrets.VPS_HOST }}
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq sshpass
+          run_ssh() { sshpass -e ssh -o PubkeyAuthentication=no -o StrictHostKeyChecking=accept-new "$TARGET" "$@"; }
+          echo "$TOKEN" | run_ssh "docker login ghcr.io -u $GITHUB_ACTOR --password-stdin"
+          run_ssh "cd /opt/stockai && docker compose pull shell && docker compose up -d --no-deps shell; code=\$?; docker logout ghcr.io; exit \$code"
+          run_ssh 'cd /opt/stockai && PORT=$(grep -E "^HTTP_PORT=" .env | cut -d= -f2); curl -fsS --retry 30 --retry-delay 3 --retry-all-errors -o /dev/null "http://localhost:${PORT:-80}/"'

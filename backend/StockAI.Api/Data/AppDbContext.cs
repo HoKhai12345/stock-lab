@@ -29,7 +29,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options) : DbContext(op
     {
         b.Entity<User>(e =>
         {
-            e.ToTable("Users", "auth"); // bảng của service auth (cùng DB)
+            e.ToTable("Users", "auth", t => t.ExcludeFromMigrations()); // bảng của service auth: API chỉ đọc, không tạo
             e.HasIndex(x => x.Username).IsUnique();
             e.HasIndex(x => x.Email).IsUnique();
         });

@@ -61,7 +61,7 @@
               }
             ],
             "styles": [
-              "../frontend/src/styles.scss"
+              "src/styles.scss"
             ],
             "scripts": []
           },
